@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сервер калибровки БПЛА</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+  <header v-if="me">
+    <strong>Калибровка БПЛА</strong>
+    <nav>
+      <button :class="{active: tab === 'datasets'}" @click="tab = 'datasets'">Датасеты</button>
+      <button :class="{active: tab === 'photos'}" @click="tab = 'photos'">Фото → bag</button>
+      <button :class="{active: tab === 'calibrations'}" @click="tab = 'calibrations'">Калибровки</button>
+      <button :class="{active: tab === 'devices'}" @click="tab = 'devices'">Устройства</button>
+      <button v-if="me.role === 'admin'" :class="{active: tab === 'users'}" @click="tab = 'users'">Пользователи</button>
+    </nav>
+    <span class="spacer"></span>
+    <span class="who">{{ me.login }}</span>
+    <button class="secondary small" @click="logout">Выйти</button>
+  </header>
+
+  <main>
+    <div v-if="notice" class="notice">
+      <span>{{ notice }}</span>
+      <button class="small secondary" @click="notice = ''">×</button>
+    </div>
+    <div v-if="error" class="error">
+      <span>{{ error }}</span>
+      <button class="small secondary" @click="error = ''">×</button>
+    </div>
+
+    <section v-if="!me" class="card auth">
+      <h2>{{ mode === 'login' ? 'Вход' : 'Регистрация' }}</h2>
+      <form class="col" @submit.prevent="submitAuth">
+        <label>Логин
+          <input v-model.trim="auth.login" type="text" required autocomplete="username" minlength="3" maxlength="32">
+        </label>
+        <label>Пароль
+          <input v-model="auth.password" type="password" minlength="6" required autocomplete="current-password">
+        </label>
+        <button :disabled="busy">{{ mode === 'login' ? 'Войти' : 'Отправить заявку' }}</button>
+      </form>
+      <p v-if="mode === 'register'" class="muted small">
+        Новый аккаунт активирует администратор. Первый зарегистрированный пользователь становится администратором сразу.
+      </p>
+      <p class="muted">
+        <a href="#" @click.prevent="mode = mode === 'login' ? 'register' : 'login'">
+          {{ mode === 'login' ? 'Нет аккаунта? Зарегистрироваться' : 'Уже есть аккаунт? Войти' }}
+        </a>
+      </p>
+    </section>
+
+    <template v-else>
+      <section v-if="tab === 'datasets'" class="grid">
+        <div class="card">
+          <h2>Загрузить датасет</h2>
+          <p v-if="!devices.length" class="muted">Сначала создайте устройство во вкладке «Устройства».</p>
+          <form class="col" @submit.prevent="upload">
+            <label>Устройство
+              <select v-model="uploadForm.device_id" required>
+                <option value="" disabled>— выберите —</option>
+                <option v-for="d in devices" :key="d.id" :value="d.id">{{ d.name }}{{ d.serial ? ' (' + d.serial + ')' : '' }}</option>
+              </select>
+            </label>
+            <label>Файл ROS1 bag
+              <input id="bagfile" type="file" accept=".bag" @change="uploadForm.file = $event.target.files[0]" required>
+            </label>
+            <label>Комментарий
+              <textarea v-model="uploadForm.comment" rows="2"></textarea>
+            </label>
+            <button :disabled="busy || !devices.length">Загрузить</button>
+          </form>
+        </div>
+
+        <div v-if="calDataset" class="card">
+          <h2>Калибровка: {{ calDataset.filename }}</h2>
+          <form class="col" @submit.prevent="runCal">
+            <label>Модель камеры
+              <select v-model="calForm.camera_model">
+                <option value="pinhole-radtan">pinhole-radtan</option>
+                <option value="pinhole-equidistant">pinhole-equidistant</option>
+              </select>
+            </label>
+            <label>Шаблон
+              <select v-model="calForm.target_type" @change="setTargetDefaults">
+                <option value="checkerboard">Шахматная доска</option>
+                <option value="circlegrid">Круговая сетка</option>
+                <option value="aprilgrid">AprilGrid</option>
+              </select>
+            </label>
+            <div class="row">
+              <label>{{ calForm.target_type === 'aprilgrid' ? 'Тегов по X' : 'Углов по X' }}
+                <input type="number" v-model.number="calForm.cols" min="2" max="30">
+              </label>
+              <label>{{ calForm.target_type === 'aprilgrid' ? 'Тегов по Y' : 'Углов по Y' }}
+                <input type="number" v-model.number="calForm.rows" min="2" max="30">
+              </label>
+              <label>{{ calForm.target_type === 'aprilgrid' ? 'Размер тега, м' : 'Размер клетки, м' }}
+                <input type="number" step="0.001" v-model.number="calForm.size_m" min="0.001" max="1">
+              </label>
+            </div>
+            <div class="row">
+              <button :disabled="busy">Запустить</button>
+              <button type="button" class="secondary" @click="calDataset = null">Отмена</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card wide">
+          <h2>Датасеты</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ID</th><th>Устройство</th><th>Файл</th><th>Размер</th><th>Автор</th><th>Дата</th><th>Комментарий</th><th></th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="d in datasets" :key="d.id">
+                  <td>{{ d.id }}</td>
+                  <td>{{ d.device }}</td>
+                  <td>{{ d.filename }}</td>
+                  <td>{{ fmtSize(d.size) }}</td>
+                  <td>{{ d.owner }}</td>
+                  <td>{{ fmtDate(d.created_at) }}</td>
+                  <td class="muted">{{ d.comment }}</td>
+                  <td class="actions">
+                    <button class="small" @click="startCal(d)">Калибровать</button>
+                    <button v-if="canDelete(d.owner)" class="small danger" @click="removeDataset(d)">Удалить</button>
+                  </td>
+                </tr>
+                <tr v-if="!datasets.length"><td colspan="8" class="muted">Пока пусто</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="tab === 'photos'" class="grid">
+        <div class="card">
+          <h2>Фото → ROS1 bag</h2>
+          <form class="col" @submit.prevent="uploadPhotos">
+            <label>Устройство
+              <select v-model="photoForm.device_id" required>
+                <option value="" disabled>— выберите —</option>
+                <option v-for="d in devices" :key="d.id" :value="d.id">{{ d.name }}{{ d.serial ? ' (' + d.serial + ')' : '' }}</option>
+              </select>
+            </label>
+            <label>Фотографии (JPEG/PNG, 3–200 шт.)
+              <input id="photos" type="file" accept="image/jpeg,image/png" multiple @change="photoForm.files = Array.from($event.target.files)" required>
+            </label>
+            <label>FPS для меток времени
+              <input type="number" v-model.number="photoForm.fps" min="0.5" max="60" step="0.5">
+            </label>
+            <label>Комментарий
+              <textarea v-model="photoForm.comment" rows="2"></textarea>
+            </label>
+            <button :disabled="busy || !devices.length">Собрать bag</button>
+          </form>
+          <p class="muted small">Файлы сортируются по имени (photo1, photo2, …), EXIF-ориентация применяется автоматически. Топик: /cam0/image_raw.</p>
+        </div>
+
+        <div class="card">
+          <h2>Что нужно для калибровки</h2>
+          <ul class="checklist">
+            <li>Шахматная доска или AprilGrid на жёсткой основе. Для шахматки укажите число внутренних углов и размер клетки.</li>
+            <li>Снимать той же камерой и в том же разрешении, в котором она будет работать на борту.</li>
+            <li>15–30 кадров: доска целиком в кадре, разные наклоны и повороты, углы кадра тоже.</li>
+            <li>Резкие кадры без смаза, равномерный свет без бликов.</li>
+            <li>Фокус и зум зафиксированы на время съёмки, автофокус лучше выключить.</li>
+            <li>Для сильной дисторсии (широкий угол, fisheye) выбирайте pinhole-equidistant.</li>
+            <li>Сейчас поддерживается одна камера; IMU и стерео — следующие этапы.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section v-if="tab === 'calibrations'" class="card">
+        <h2>Калибровки</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Датасет</th><th>Автор</th><th>Модель</th><th>Шаблон</th><th>Статус</th><th>Параметры</th><th>Создано</th><th></th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="c in calibrations" :key="c.id">
+                <td>{{ c.id }}</td>
+                <td>{{ c.dataset }}</td>
+                <td>{{ c.owner }}</td>
+                <td>{{ c.camera_model }}</td>
+                <td>{{ targetLabel(c) }}</td>
+                <td>
+                  <span class="badge" :class="'st-' + c.status">{{ statusLabel[c.status] }}</span>
+                  <div v-if="c.worker" class="muted small">{{ c.worker }}</div>
+                  <div v-if="c.error" class="error-text small">{{ c.error }}</div>
+                </td>
+                <td>
+                  <div v-if="c.intrinsics" class="small">fx {{ c.intrinsics[0].toFixed(1) }}, fy {{ c.intrinsics[1].toFixed(1) }}</div>
+                  <div v-if="c.distortion" class="small muted">k1 {{ c.distortion[0].toFixed(3) }}, k2 {{ c.distortion[1].toFixed(3) }}</div>
+                </td>
+                <td>{{ fmtDate(c.created_at) }}</td>
+                <td class="actions">
+                  <a v-if="c.has_yaml" class="button" :href="'/api/calibrations/' + c.id + '/result.yaml'">YAML</a>
+                  <a v-if="c.has_pdf" class="button" :href="'/api/calibrations/' + c.id + '/report.pdf'">PDF</a>
+                  <a v-if="c.has_log" class="button" :href="'/api/calibrations/' + c.id + '/log.txt'">Лог</a>
+                  <a v-if="c.has_yaml && c.camera_model === 'pinhole-radtan'" class="button" :href="'/api/calibrations/' + c.id + '/export/orbslam3'">ORB-SLAM3</a>
+                  <button v-if="c.status === 'queued' || c.status === 'running'" class="small secondary" @click="cancelCal(c)">Отменить</button>
+                  <button v-if="c.status === 'error' || c.status === 'canceled'" class="small" @click="retryCal(c)">Повторить</button>
+                </td>
+              </tr>
+              <tr v-if="!calibrations.length"><td colspan="9" class="muted">Пока пусто</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section v-if="tab === 'devices'" class="grid">
+        <div class="card">
+          <h2>Новое устройство</h2>
+          <form class="col" @submit.prevent="createDevice">
+            <label>Название <input v-model.trim="deviceForm.name" required></label>
+            <label>Инвентарный номер <input v-model.trim="deviceForm.serial"></label>
+            <label>Описание <textarea v-model="deviceForm.description" rows="2"></textarea></label>
+            <button :disabled="busy">Создать</button>
+          </form>
+          <p class="muted small">Устройство — это реальное изделие (камера или борт) с инвентарным номером. К нему привязываются датасеты и история калибровок.</p>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>Название</th><th>Номер</th><th>Автор</th><th>Описание</th></tr></thead>
+              <tbody>
+                <tr v-for="d in devices" :key="d.id">
+                  <td>{{ d.id }}</td>
+                  <td>{{ d.name }}</td>
+                  <td>{{ d.serial }}</td>
+                  <td>{{ d.owner }}</td>
+                  <td class="muted">{{ d.description }}</td>
+                </tr>
+                <tr v-if="!devices.length"><td colspan="5" class="muted">Пока пусто</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="tab === 'users' && me.role === 'admin'" class="card">
+        <h2>Пользователи</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>Логин</th><th>Роль</th><th>Статус</th><th>Создан</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="u in users" :key="u.id">
+                <td>{{ u.id }}</td>
+                <td>{{ u.login }}</td>
+                <td>{{ u.role }}</td>
+                <td><span class="badge" :class="'st-' + u.status">{{ statusLabel[u.status] }}</span></td>
+                <td>{{ fmtDate(u.created_at) }}</td>
+                <td class="actions">
+                  <button v-if="u.status === 'pending'" class="small" @click="setUserStatus(u, 'active')">Подтвердить</button>
+                  <button v-if="u.status === 'active' && u.id !== me.id" class="small secondary" @click="setUserStatus(u, 'blocked')">Заблокировать</button>
+                  <button v-if="u.status === 'blocked'" class="small" @click="setUserStatus(u, 'active')">Разблокировать</button>
+                  <button v-if="u.id !== me.id" class="small danger" @click="removeUser(u)">Удалить</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </main>
+</div>
+<script src="/static/vue.global.prod.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-kalibr}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kalibr}
+      POSTGRES_DB: ${POSTGRES_DB:-kalibr}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kalibr} -d ${POSTGRES_DB:-kalibr}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build:
+      context: .
+      dockerfile: server-python/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-kalibr}:${POSTGRES_PASSWORD:-kalibr}@db:5432/${POSTGRES_DB:-kalibr}
+      SECRET: ${SECRET:-dev-secret-change-me}
+      WORKER_TOKEN: ${WORKER_TOKEN:-dev-worker-token}
+      DATA_DIR: /data
+    volumes:
+      - data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker1:
+    image: kalibr:latest
+    platform: linux/amd64
+    entrypoint: /ros_entrypoint.sh
+    command: ["python3", "/worker/worker.py"]
+    environment:
+      SERVER_URL: http://server:8000
+      WORKER_TOKEN: ${WORKER_TOKEN:-dev-worker-token}
+      WORKER_NAME: worker1
+    volumes:
+      - ./worker:/worker:ro
+    depends_on:
+      - server
+
+  worker2:
+    image: kalibr:latest
+    platform: linux/amd64
+    entrypoint: /ros_entrypoint.sh
+    command: ["python3", "/worker/worker.py"]
+    environment:
+      SERVER_URL: http://server:8000
+      WORKER_TOKEN: ${WORKER_TOKEN:-dev-worker-token}
+      WORKER_NAME: worker2
+    volumes:
+      - ./worker:/worker:ro
+    depends_on:
+      - server
+
+volumes:
+  pgdata:
+  data:
