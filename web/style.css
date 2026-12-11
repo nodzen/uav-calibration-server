@@ -116,6 +116,49 @@ a.button {
   text-decoration: none;
   white-space: nowrap;
 }
+.pdf-dialog {
+  width: min(1100px, calc(100% - 24px));
+  height: 90vh;
+  max-height: calc(100% - 24px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 24px 80px rgb(15 23 42 / 38%);
+}
+.pdf-dialog[open] { display: flex; flex-direction: column; }
+.pdf-dialog::backdrop { background: rgb(15 23 42 / 72%); }
+.pdf-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pdf-actions button.small { padding: 7px 10px; white-space: nowrap; }
+.pdf-toolbar {
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #fff;
+  color: #1c2430;
+}
+.pdf-subtitle { margin-top: 2px; color: #6b7280; font-size: 12px; }
+.pdf-new-tab {
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 12px;
+  text-decoration: none;
+}
+.pdf-new-tab:hover { background: #f3f4f6; }
+.pdf-dialog iframe { width: 100%; flex: 1; min-height: 0; border: 0; background: #e5e7eb; }
+@media (max-width: 600px) {
+  .pdf-toolbar { align-items: flex-start; padding: 12px; }
+  .pdf-new-tab { padding: 6px 8px; }
+}
 .auth { max-width: 380px; margin: 80px auto; }
 .auth a { color: #2563eb; }
 .checklist { margin: 0; padding-left: 18px; font-size: 13px; color: #4b5563; }

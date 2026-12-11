@@ -501,8 +501,14 @@ def download_pdf(calibration_id: int, user: User = Depends(current_user), db: Se
     calibration = db.get(Calibration, calibration_id)
     if not calibration:
         raise HTTPException(404, "Калибровка не найдена")
-    stem = Path(calibration.dataset.filename).stem if calibration.dataset else "calibration"
-    return send_result(calibration_id, "pdf", stem + "-report.pdf", "application/pdf")
+    path = result_path(calibration_id, "pdf")
+    if not path.exists():
+        raise HTTPException(404, "Результат ещё не готов")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "inline"},
+    )
 
 
 @app.get("/api/calibrations/{calibration_id}/log.txt")

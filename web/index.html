@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Сервер калибровки БПЛА</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=report-buttons">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -201,7 +201,28 @@
                 <td>{{ fmtDate(c.created_at) }}</td>
                 <td class="actions">
                   <a v-if="c.has_yaml" class="button" :href="'/api/calibrations/' + c.id + '/result.yaml'">YAML</a>
-                  <a v-if="c.has_pdf" class="button" :href="'/api/calibrations/' + c.id + '/report.pdf'">PDF</a>
+                  <template v-if="c.has_pdf">
+                    <button type="button" class="small" @click="$event.currentTarget.nextElementSibling.showModal()">Открыть отчёт</button>
+                    <dialog class="pdf-dialog" aria-label="PDF-отчёт калибровки">
+                      <div class="pdf-toolbar">
+                        <div>
+                          <strong>Отчёт калибровки #{{ c.id }}</strong>
+                          <div class="pdf-subtitle">{{ c.dataset }}</div>
+                        </div>
+                        <div class="pdf-actions">
+                          <a class="pdf-new-tab" :href="'/api/calibrations/' + c.id + '/report.pdf'" target="_blank" rel="noopener">В новой вкладке</a>
+                          <form method="dialog">
+                            <button type="submit" class="small secondary" autofocus>Закрыть</button>
+                          </form>
+                        </div>
+                      </div>
+                      <iframe
+                        :src="'/api/calibrations/' + c.id + '/report.pdf'"
+                        loading="lazy"
+                        title="PDF-отчёт калибровки"
+                      ></iframe>
+                    </dialog>
+                  </template>
                   <a v-if="c.has_log" class="button" :href="'/api/calibrations/' + c.id + '/log.txt'">Лог</a>
                   <a v-if="c.has_yaml && c.camera_model === 'pinhole-radtan'" class="button" :href="'/api/calibrations/' + c.id + '/export/orbslam3'">ORB-SLAM3</a>
                   <button v-if="c.status === 'queued' || c.status === 'running'" class="small secondary" @click="cancelCal(c)">Отменить</button>
