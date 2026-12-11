@@ -14,8 +14,12 @@ createApp({
     const datasets = ref([]);
     const calibrations = ref([]);
     const users = ref([]);
+    const deviceSearch = ref('');
+    const historyDevice = ref('');
+    const selectedResults = ref([]);
+    let calibrationRequest = 0;
 
-    const uploadForm = reactive({ device_id: '', comment: '', file: null });
+    const uploadForm = reactive({ device_id: '', comment: '', captured_on: '', file: null });
     const photoForm = reactive({ device_id: '', fps: 10, comment: '', files: [] });
     const deviceForm = reactive({ name: '', serial: '', description: '' });
     const calForm = reactive({
@@ -77,7 +81,28 @@ createApp({
     }
 
     async function loadCalibrations() {
-      calibrations.value = await api('/api/calibrations');
+      const request = ++calibrationRequest;
+      const query = historyDevice.value ? '?device_id=' + historyDevice.value : '';
+      const rows = await api('/api/calibrations' + query);
+      if (request !== calibrationRequest || !me.value) return;
+      calibrations.value = rows;
+      const available = new Set(rows.filter(c => c.status === 'done' && c.has_yaml).map(c => c.id));
+      selectedResults.value = selectedResults.value.filter(id => available.has(id));
+    }
+
+    function matchingDevices() {
+      const search = deviceSearch.value.trim().toLowerCase();
+      return devices.value.filter(device =>
+        device.name.toLowerCase().includes(search) || device.serial.toLowerCase().includes(search)
+      );
+    }
+
+    async function showHistory(deviceId) {
+      historyDevice.value = deviceId;
+      selectedResults.value = [];
+      calibrations.value = [];
+      tab.value = 'calibrations';
+      await call(loadCalibrations);
     }
 
     async function loadUsers() {
@@ -114,6 +139,9 @@ createApp({
         datasets.value = [];
         calibrations.value = [];
         users.value = [];
+        historyDevice.value = '';
+        selectedResults.value = [];
+        deviceSearch.value = '';
         notice.value = '';
       });
     }
@@ -128,9 +156,11 @@ createApp({
         form.append('file', uploadForm.file);
         form.append('device_id', uploadForm.device_id);
         form.append('comment', uploadForm.comment);
+        if (uploadForm.captured_on) form.append('captured_on', uploadForm.captured_on);
         await api('/api/datasets', { method: 'POST', body: form });
         uploadForm.file = null;
         uploadForm.comment = '';
+        uploadForm.captured_on = '';
         const input = document.getElementById('bagfile');
         if (input) input.value = '';
         await loadDatasets();
@@ -148,10 +178,12 @@ createApp({
         form.append('device_id', photoForm.device_id);
         form.append('fps', photoForm.fps);
         form.append('comment', photoForm.comment);
+        if (photoForm.captured_on) form.append('captured_on', photoForm.captured_on);
         const dataset = await api('/api/datasets/from_photos', { method: 'POST', body: form });
         notice.value = 'Датасет ' + dataset.filename + ' создан: ' + dataset.frames + ' кадров';
         photoForm.files = [];
         photoForm.comment = '';
+        photoForm.captured_on = '';
         const input = document.getElementById('photos');
         if (input) input.value = '';
         tab.value = 'datasets';
@@ -196,6 +228,10 @@ createApp({
         await api('/api/calibrations', { method: 'POST', body: JSON.stringify(calForm) });
         calDataset.value = null;
         tab.value = 'calibrations';
+        historyDevice.value = calForm.dataset_id
+          ? datasets.value.find(d => d.id === calForm.dataset_id)?.device_id || ''
+          : '';
+        selectedResults.value = [];
         await loadCalibrations();
       });
     }
@@ -278,6 +314,7 @@ createApp({
       uploadForm, deviceForm, calForm, calDataset,
       photoForm,
       statusLabel,
+      deviceSearch, historyDevice, selectedResults, matchingDevices, showHistory,
       submitAuth, logout, upload, uploadPhotos, createDevice,
       startCal, setTargetDefaults, runCal, cancelCal, retryCal,
       removeDataset, removeUser, setUserStatus, canDelete,

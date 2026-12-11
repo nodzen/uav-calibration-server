@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, create_engine
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from config import DATABASE_URL
@@ -50,6 +50,7 @@ class Dataset(Base):
     path: Mapped[str] = mapped_column(String(500), default="")
     size: Mapped[int] = mapped_column(BigInteger, default=0)
     comment: Mapped[str] = mapped_column(Text, default="")
+    captured_on: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     user = relationship("User")

@@ -3,7 +3,9 @@ import os
 import re
 import shutil
 import time
-from datetime import timedelta
+from tempfile import NamedTemporaryFile
+from zipfile import ZipFile
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +16,9 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from rosbags.rosbag1 import Writer
 from rosbags.typesys import Stores, get_typestore
-from sqlalchemy import func, select, update
+from sqlalchemy import func, inspect, select, text, update
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from auth import hash_password, make_session, read_session, verify_password
 from config import DATA_DIR, MAX_UPLOAD_MB, SESSION_DAYS, WORKER_TIMEOUT_MIN, WORKER_TOKEN
@@ -30,9 +33,14 @@ for folder in (DATASETS_DIR, RESULTS_DIR):
 for _ in range(60):
     try:
         Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            if "captured_on" not in {column["name"] for column in inspect(conn).get_columns("datasets")}:
+                conn.execute(text("ALTER TABLE datasets ADD COLUMN captured_on DATE"))
         break
     except Exception:
         time.sleep(1)
+else:
+    raise RuntimeError("Не удалось подготовить базу данных")
 
 CAMERA_MODELS = {"pinhole-radtan", "pinhole-equidistant"}
 TARGET_TYPES = {"checkerboard", "circlegrid", "aprilgrid"}
@@ -52,6 +60,7 @@ def dataset_json(d: Dataset):
     return {
         "id": d.id,
         "filename": d.filename,
+        "captured_on": d.captured_on.isoformat() if d.captured_on else None,
         "size": d.size,
         "comment": d.comment,
         "device_id": d.device_id,
@@ -76,6 +85,7 @@ def cal_json(c: Calibration):
     return {
         "id": c.id,
         "dataset_id": c.dataset_id,
+        "device_id": c.dataset.device_id if c.dataset else None,
         "dataset": c.dataset.filename if c.dataset else "",
         "device": c.dataset.device.name if c.dataset and c.dataset.device else "",
         "owner": c.user.login if c.user else "",
@@ -231,6 +241,7 @@ async def upload_dataset(
     file: UploadFile = File(...),
     device_id: int = Form(...),
     comment: str = Form(""),
+    captured_on: date | None = Form(None),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -242,6 +253,7 @@ async def upload_dataset(
         device_id=device.id,
         filename=(file.filename or "dataset.bag")[:255],
         comment=comment[:2000],
+        captured_on=captured_on,
     )
     db.add(dataset)
     db.commit()
@@ -292,6 +304,7 @@ async def dataset_from_photos(
     device_id: int = Form(...),
     fps: float = Form(10.0),
     comment: str = Form(""),
+    captured_on: date | None = Form(None),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -309,6 +322,7 @@ async def dataset_from_photos(
         device_id=device.id,
         filename="photos.bag",
         comment=comment[:2000],
+        captured_on=captured_on,
     )
     db.add(dataset)
     db.commit()
@@ -394,9 +408,50 @@ def delete_dataset(dataset_id: int, user: User = Depends(current_user), db: Sess
 # ---------- калибровки ----------
 
 @app.get("/api/calibrations")
-def list_calibrations(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Calibration).order_by(Calibration.id.desc()).limit(300)).all()
-    return [cal_json(c) for c in rows]
+def list_calibrations(device_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(Calibration).order_by(Calibration.id.desc())
+    if device_id is None:
+        query = query.limit(300)
+    else:
+        query = query.join(Calibration.dataset).where(Dataset.device_id == device_id)
+    return [cal_json(c) for c in db.scalars(query)]
+
+
+@app.post("/api/calibrations/export")
+def export_calibrations(
+    ids: list[int] = Form(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if not 1 <= len(ids) <= 100:
+        raise HTTPException(400, "Выберите от 1 до 100 калибровок")
+    ids = set(ids)
+    rows = db.scalars(select(Calibration).where(Calibration.id.in_(ids), Calibration.status == "done")).all()
+    if len(rows) != len(ids):
+        raise HTTPException(404, "Одна из выбранных калибровок недоступна")
+
+    with NamedTemporaryFile(suffix=".zip", delete=False) as temp:
+        archive_path = Path(temp.name)
+    try:
+        with ZipFile(archive_path, "w") as archive:
+            for row in rows:
+                yaml_path = result_path(row.id, "yaml")
+                archive.write(yaml_path, f"{row.id}/{yaml_path.name}")
+                pdf_path = result_path(row.id, "pdf")
+                if pdf_path.is_file():
+                    archive.write(pdf_path, f"{row.id}/{pdf_path.name}")
+    except FileNotFoundError:
+        archive_path.unlink(missing_ok=True)
+        raise HTTPException(404, "Один из результатов недоступен")
+    except Exception:
+        archive_path.unlink(missing_ok=True)
+        raise
+    return FileResponse(
+        archive_path,
+        filename="calibrations.zip",
+        media_type="application/zip",
+        background=BackgroundTask(archive_path.unlink, missing_ok=True),
+    )
 
 
 @app.post("/api/calibrations")

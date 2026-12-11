@@ -68,6 +68,7 @@
             <label>Файл ROS1 bag
               <input id="bagfile" type="file" accept=".bag" @change="uploadForm.file = $event.target.files[0]" required>
             </label>
+            <label>Дата съёмки <input type="date" v-model="uploadForm.captured_on"></label>
             <label>Комментарий
               <textarea v-model="uploadForm.comment" rows="2"></textarea>
             </label>
@@ -114,7 +115,7 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>ID</th><th>Устройство</th><th>Файл</th><th>Размер</th><th>Автор</th><th>Дата</th><th>Комментарий</th><th></th></tr>
+                <tr><th>ID</th><th>Устройство</th><th>Файл</th><th>Размер</th><th>Автор</th><th>Дата съёмки</th><th>Загружен</th><th>Комментарий</th><th></th></tr>
               </thead>
               <tbody>
                 <tr v-for="d in datasets" :key="d.id">
@@ -123,6 +124,7 @@
                   <td>{{ d.filename }}</td>
                   <td>{{ fmtSize(d.size) }}</td>
                   <td>{{ d.owner }}</td>
+                  <td>{{ d.captured_on ? d.captured_on.split('-').reverse().join('.') : '—' }}</td>
                   <td>{{ fmtDate(d.created_at) }}</td>
                   <td class="muted">{{ d.comment }}</td>
                   <td class="actions">
@@ -130,7 +132,7 @@
                     <button v-if="canDelete(d.owner)" class="small danger" @click="removeDataset(d)">Удалить</button>
                   </td>
                 </tr>
-                <tr v-if="!datasets.length"><td colspan="8" class="muted">Пока пусто</td></tr>
+                <tr v-if="!datasets.length"><td colspan="9" class="muted">Пока пусто</td></tr>
               </tbody>
             </table>
           </div>
@@ -153,6 +155,7 @@
             <label>FPS для меток времени
               <input type="number" v-model.number="photoForm.fps" min="0.5" max="60" step="0.5">
             </label>
+            <label>Дата съёмки <input type="date" v-model="photoForm.captured_on"></label>
             <label>Комментарий
               <textarea v-model="photoForm.comment" rows="2"></textarea>
             </label>
@@ -177,14 +180,32 @@
 
       <section v-if="tab === 'calibrations'" class="card">
         <h2>Калибровки</h2>
+        <div class="row">
+          <label>Устройство
+            <select :value="historyDevice" @change="showHistory($event.target.value ? Number($event.target.value) : '')">
+              <option value="">Все устройства</option>
+              <option v-for="d in devices" :key="d.id" :value="d.id">{{ d.name }} {{ d.serial }}</option>
+            </select>
+          </label>
+          <form action="/api/calibrations/export" method="post">
+            <input v-for="id in selectedResults" :key="id" type="hidden" name="ids" :value="id">
+            <button type="submit" :disabled="!selectedResults.length">Скачать ZIP ({{ selectedResults.length }})</button>
+          </form>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>ID</th><th>Датасет</th><th>Автор</th><th>Модель</th><th>Шаблон</th><th>Статус</th><th>Параметры</th><th>Создано</th><th></th></tr>
+              <tr><th>Выбор</th><th>ID</th><th>Устройство</th><th>Датасет</th><th>Автор</th><th>Модель</th><th>Шаблон</th><th>Статус</th><th>Параметры</th><th>Создано</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="c in calibrations" :key="c.id">
+                <td>
+                  <input v-if="c.status === 'done' && c.has_yaml" type="checkbox" v-model="selectedResults" :value="c.id"
+                    :disabled="selectedResults.length >= 100 && !selectedResults.includes(c.id)"
+                    :aria-label="'Выбрать калибровку ' + c.id">
+                </td>
                 <td>{{ c.id }}</td>
+                <td>{{ c.device }}</td>
                 <td>{{ c.dataset }}</td>
                 <td>{{ c.owner }}</td>
                 <td>{{ c.camera_model }}</td>
@@ -229,7 +250,7 @@
                   <button v-if="c.status === 'error' || c.status === 'canceled'" class="small" @click="retryCal(c)">Повторить</button>
                 </td>
               </tr>
-              <tr v-if="!calibrations.length"><td colspan="9" class="muted">Пока пусто</td></tr>
+              <tr v-if="!calibrations.length"><td colspan="11" class="muted">Пока пусто</td></tr>
             </tbody>
           </table>
         </div>
@@ -247,18 +268,20 @@
           <p class="muted small">Устройство — это реальное изделие (камера или борт) с инвентарным номером. К нему привязываются датасеты и история калибровок.</p>
         </div>
         <div class="card">
+          <label>Поиск по названию или номеру <input type="search" v-model="deviceSearch"></label>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>Название</th><th>Номер</th><th>Автор</th><th>Описание</th></tr></thead>
+              <thead><tr><th>ID</th><th>Название</th><th>Номер</th><th>Автор</th><th>Описание</th><th></th></tr></thead>
               <tbody>
-                <tr v-for="d in devices" :key="d.id">
+                <tr v-for="d in matchingDevices()" :key="d.id">
                   <td>{{ d.id }}</td>
                   <td>{{ d.name }}</td>
                   <td>{{ d.serial }}</td>
                   <td>{{ d.owner }}</td>
                   <td class="muted">{{ d.description }}</td>
+                  <td><button type="button" class="small" @click="showHistory(d.id)">История</button></td>
                 </tr>
-                <tr v-if="!devices.length"><td colspan="5" class="muted">Пока пусто</td></tr>
+                <tr v-if="!matchingDevices().length"><td colspan="6" class="muted">Устройства не найдены</td></tr>
               </tbody>
             </table>
           </div>
@@ -292,6 +315,6 @@
   </main>
 </div>
 <script src="/static/vue.global.prod.js"></script>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=device-history"></script>
 </body>
 </html>
